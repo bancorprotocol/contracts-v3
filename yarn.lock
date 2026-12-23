@@ -127,10 +127,10 @@
     "@babel/helper-string-parser" "^7.29.7"
     "@babel/helper-validator-identifier" "^7.29.7"
 
-"@bancor/contracts-solidity@0.7.15":
-  version "0.7.15"
-  resolved "https://registry.yarnpkg.com/@bancor/contracts-solidity/-/contracts-solidity-0.7.15.tgz#e35f54908db4b75784837bd0d532d00f777b1ba4"
-  integrity sha512-uduhUUHUzzMBTsVuG0FQ6UV1xQ+TaBOFtH9YyZ0HQBtucE3cxn0K/VPEo53z1BEFgV1xlI8yFYwfMyj1fFEIOg==
+"@bancor/contracts-solidity@0.7.16":
+  version "0.7.16"
+  resolved "https://registry.yarnpkg.com/@bancor/contracts-solidity/-/contracts-solidity-0.7.16.tgz#624dfe49bc9cee1cb306f1249d24fb5992553410"
+  integrity sha512-NDd9C/abCbFcEWYhHwJ11zm2w/PzikaM0NUXByeF3LQR+8UhF9eDtCSLRP6rDmIC3u6h27nJdwUNH6ikOMgXnw==
   dependencies:
     hardhat "2.14.0"
 
