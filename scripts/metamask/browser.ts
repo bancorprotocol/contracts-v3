@@ -9,11 +9,24 @@ export interface Review extends Omit<Step, 'to' | 'data'> {
     tx: Record<string, string>;
     index: number;
     total: number;
+    checkpoint: () => Promise<{ number: string; hash: string }>;
+}
+
+interface Offer {
+    id: string;
+    review: Review;
+    claimed: boolean;
+    notice?: string;
+    confirmRetry: boolean;
+    timer: NodeJS.Timeout;
+    renew: (notice: string, confirmRetry?: boolean) => void;
+    finish: (result: string | Error) => void;
 }
 
 const assets = new Map([
     ['/', ['text/html', 'index.html']],
     ['/app.js', ['text/javascript', 'app.js']],
+    ['/wallet.mjs', ['text/javascript', 'wallet.mjs']],
     ['/style.css', ['text/css', 'style.css']]
 ]);
 
@@ -24,9 +37,7 @@ export async function openBrowserSession(
     { timeout = 10 * 60_000, connectOnly = false } = {}
 ) {
     const secret = randomBytes(32).toString('hex');
-    let pending:
-        | { id: string; review: Review; claimed: boolean; finish: (hash?: string, error?: string) => void }
-        | undefined;
+    let pending: Offer | undefined;
     const server = createServer(async (req, res) => {
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Referrer-Policy', 'no-referrer');
@@ -59,29 +70,49 @@ export async function openBrowserSession(
                 body += chunk;
                 if (body.length > 1024) return reply(413);
             }
-            const { id, hash, error } = JSON.parse(body);
+            const { id, hash, error, confirmRetry } = JSON.parse(body);
             if (req.url === '/state') {
                 return reply(200, {
                     account,
                     chainId,
                     connectOnly,
-                    current: pending && { ...pending.review, id: pending.id, claimed: pending.claimed }
+                    current: pending && {
+                        ...pending.review,
+                        id: pending.id,
+                        claimed: pending.claimed,
+                        confirmRetry: pending.confirmRetry,
+                        notice: pending.notice
+                    }
                 });
             }
             if (!pending || pending.id !== id) return reply(409);
             if (req.url === '/claim' && !pending.claimed) {
-                pending.claimed = true;
-                return reply(200);
+                if (pending.confirmRetry && confirmRetry !== true) return reply(409);
+                // Once claimed the extension may still broadcast, even if the page closes.
+                const offer = pending;
+                offer.claimed = true;
+                clearTimeout(offer.timer);
+                try {
+                    const block = await offer.review.checkpoint();
+                    if (pending !== offer) return reply(409);
+                    return reply(200, block);
+                } catch (error) {
+                    if (pending === offer) offer.finish(error as Error);
+                    return reply(409);
+                }
             }
             if (req.url === '/result' && pending.claimed) {
-                if (typeof error === 'string') {
-                    pending.finish(
-                        undefined,
-                        error === 'rejected'
-                            ? 'Wallet rejected transaction'
-                            : 'Wallet error. Check wallet activity before continuing.'
-                    );
-                } else if (typeof hash === 'string' && /^0x[0-9a-f]{64}$/i.test(hash)) {
+                if (hash === undefined && typeof error === 'string') {
+                    if (error === 'rejected') pending.renew('Rejected. Review this step again when ready.');
+                    else if (error === 'preflight')
+                        pending.renew('Wallet check failed. Verify the account, network and RPC before retrying.');
+                    else if (error === 'failed')
+                        pending.renew(
+                            'No transaction hash returned. Check the device and MetaMask activity before retrying.',
+                            true
+                        );
+                    else pending.finish(new Error('Wallet error. Check wallet activity before continuing.'));
+                } else if (error === undefined && typeof hash === 'string' && /^0x[0-9a-f]{64}$/i.test(hash)) {
                     pending.finish(hash);
                 } else return reply(400);
                 return reply(200);
@@ -102,20 +133,31 @@ export async function openBrowserSession(
             new Promise<string>((resolve, reject) => {
                 if (connectOnly) throw new Error('Connection check cannot request transactions');
                 if (pending) throw new Error('Review already pending');
-                const finish = (hash?: string, error?: string) => {
-                    clearTimeout(timer);
+                const finish = (result: string | Error) => {
+                    clearTimeout(pending?.timer);
                     pending = undefined;
-                    if (hash) resolve(hash);
-                    else reject(new Error(error));
+                    if (result instanceof Error) reject(result);
+                    else resolve(result);
                 };
-                const timer = setTimeout(
-                    () => finish(undefined, 'Wallet timed out. Check wallet activity before continuing.'),
-                    timeout
-                );
-                pending = { id: randomBytes(16).toString('hex'), review, claimed: false, finish };
+                // A failed send might be a device cancellation or a lost broadcast response.
+                // Keep the warning across expiry, reloads and further preflight failures.
+                const renew = (notice?: string, confirmRetry = pending?.confirmRetry ?? false) => {
+                    const timer = setTimeout(() => renew('Review expired. Check this step again.'), timeout);
+                    pending = {
+                        id: randomBytes(16).toString('hex'),
+                        review,
+                        claimed: false,
+                        confirmRetry,
+                        notice,
+                        timer,
+                        renew,
+                        finish
+                    };
+                };
+                renew();
             }),
         close: () => {
-            pending?.finish(undefined, 'Session closed');
+            pending?.finish(new Error('Session closed'));
             server.close();
             server.closeIdleConnections?.();
         }

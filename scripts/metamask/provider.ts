@@ -1,32 +1,13 @@
 import Logger from '../../utils/Logger';
 import type { Review } from './browser';
+import { waitForNonce } from './nonce';
+import { waitForMinedTransaction } from './replacement';
+import { reads } from './rpc';
 import type { Plan } from './upgrade';
 import { BigNumber, utils } from 'ethers';
 import { BackwardsCompatibilityProviderAdapter } from 'hardhat/internal/core/providers/backwards-compatibility';
 import { ProviderWrapper } from 'hardhat/internal/core/providers/wrapper';
 import type { EthereumProvider, RequestArguments } from 'hardhat/types';
-import { setTimeout as sleep } from 'timers/promises';
-
-const reads = new Set([
-    'eth_chainId',
-    'net_version',
-    'eth_blockNumber',
-    'eth_call',
-    'eth_estimateGas',
-    'eth_gasPrice',
-    'eth_maxPriorityFeePerGas',
-    'eth_feeHistory',
-    'eth_getBalance',
-    'eth_getBlockByNumber',
-    'eth_getBlockByHash',
-    'eth_getCode',
-    'eth_getStorageAt',
-    'eth_getLogs',
-    'eth_getTransactionByHash',
-    'eth_getTransactionCount',
-    'eth_getTransactionReceipt',
-    'web3_clientVersion'
-]);
 
 type Transaction = Record<string, string>;
 type Prompt = (review: Review) => Promise<string>;
@@ -38,6 +19,14 @@ export function walletProvider(upstream: EthereumProvider, plan: Plan, prompt: P
     class Wallet extends ProviderWrapper {
         async request(args: RequestArguments) {
             if (args.method === 'eth_accounts') return [account];
+            // hardhat-deploy fills tx.nonce from 'latest' before eth_sendTransaction.
+            // Keep historical reads (including replacement searches) untouched.
+            if (args.method === 'eth_getTransactionCount' && !locked && steps[index]) {
+                const [address, tag] = this._getParams<[string, string]>(args);
+                if (address?.toLowerCase() === account.toLowerCase() && (tag === 'latest' || tag === 'pending')) {
+                    return waitForNonce(upstream, account, chainId, nonce + index, { tag });
+                }
+            }
             if (reads.has(args.method)) return upstream.request(args);
             if (args.method !== 'eth_sendTransaction') throw new Error('Unsupported method ' + args.method);
             if (locked || !steps[index]) throw new Error('Unexpected transaction request');
@@ -56,12 +45,13 @@ export function walletProvider(upstream: EthereumProvider, plan: Plan, prompt: P
             ) {
                 throw new Error('Unexpected transaction at step ' + (index + 1));
             }
-            if (
-                Number(await upstream.send('eth_chainId')) !== chainId ||
-                Number(await upstream.send('eth_getTransactionCount', [account, 'pending'])) !== nextNonce
-            ) {
-                throw new Error('Chain or pending nonce changed');
-            }
+            const checkpoint = async () => {
+                await waitForNonce(upstream, account, chainId, nextNonce);
+                const { number, hash } = await upstream.send('eth_getBlockByNumber', ['latest', false]);
+                if (!utils.isHexString(hash, 32) || !utils.isHexString(number)) throw new Error('Invalid RPC block');
+                return { number, hash };
+            };
+            const startBlock = Number((await checkpoint()).number);
 
             // Construct a fresh request with only reviewed fields. Fees can be adjusted in MetaMask.
             const request: Transaction = {
@@ -77,6 +67,7 @@ export function walletProvider(upstream: EthereumProvider, plan: Plan, prompt: P
             }
             Logger.log('\nReview ' + (index + 1) + '/' + steps.length + ' • ' + expected.title);
             const hash = await prompt({
+                checkpoint,
                 title: expected.title,
                 details: expected.details,
                 tx: request,
@@ -84,30 +75,10 @@ export function walletProvider(upstream: EthereumProvider, plan: Plan, prompt: P
                 total: steps.length
             });
             Logger.log('MetaMask returned ' + hash);
-            // The extension broadcasts. Only retry reads while the independent RPC catches up.
-            for (let attempt = 0; attempt < 60; attempt++) {
-                const seen = await upstream.send('eth_getTransactionByHash', [hash]);
-                if (seen) {
-                    if (
-                        seen.hash.toLowerCase() !== hash.toLowerCase() ||
-                        utils.getAddress(seen.from) !== account ||
-                        Number(seen.nonce) !== nextNonce ||
-                        !BigNumber.from(seen.value).isZero() ||
-                        (seen.to == null ? undefined : utils.getAddress(seen.to)) !== expected.to ||
-                        seen.input.toLowerCase() !== expected.data.toLowerCase() ||
-                        (seen.chainId != null && Number(seen.chainId) !== chainId)
-                    ) {
-                        throw new Error(
-                            'Broadcast transaction differs from the reviewed request. Stop and inspect ' + hash
-                        );
-                    }
-                    index++;
-                    locked = false;
-                    return hash;
-                }
-                await sleep(2000);
-            }
-            throw new Error('RPC has not seen ' + hash + '. Check wallet activity before continuing.');
+            const minedHash = await waitForMinedTransaction(upstream, hash, request, { startBlock });
+            index++;
+            locked = false;
+            return minedHash;
         }
     }
 

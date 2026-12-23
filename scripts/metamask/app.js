@@ -1,9 +1,10 @@
-'use strict';
+import { checkWallet, requestTransaction } from './wallet.mjs';
 
 const $ = (id) => document.getElementById(id);
 const token = location.hash.slice(1);
 history.replaceState(null, '', '/');
 const action = $('action');
+const confirmRetry = $('confirmRetry');
 let wallet;
 let connected = false;
 let busy = false;
@@ -32,18 +33,11 @@ function status(message, error = false) {
     $('status').classList.toggle('error', error);
 }
 
-async function checkWallet() {
-    const chain = await wallet.request({ method: 'eth_chainId' });
-    const accounts = await wallet.request({ method: 'eth_accounts' });
-    if (Number(chain) !== session.chainId) throw new Error('Select the network shown above in MetaMask.');
-    if (accounts[0]?.toLowerCase() !== session.account.toLowerCase()) {
-        throw new Error('Select the deployerV2 hardware account in MetaMask.');
-    }
-}
-
 function render() {
     const ready = current && !current.claimed && current.id !== lastId;
-    action.disabled = busy || stopped || !session || (connected && !ready);
+    const retry = connected && ready && current.confirmRetry;
+    $('retry').hidden = !retry;
+    action.disabled = busy || stopped || !session || (connected && !ready) || (retry && !confirmRetry.checked);
     action.textContent = !connected ? 'Connect MetaMask' : ready ? 'Review in MetaMask' : 'Waiting for Hardhat';
     $('review').hidden = !connected || !ready;
     if (connected && ready) {
@@ -58,6 +52,7 @@ function render() {
         $('data').textContent = current.tx.data;
     }
 }
+confirmRetry.onchange = render;
 
 async function poll() {
     if (stopped) return;
@@ -78,10 +73,16 @@ async function poll() {
                     }
                     status('Connect the hardware account shown above.');
                 }
-                if (state.current?.id !== current?.id) {
+                if (state.current?.id !== current?.id || state.current?.claimed !== current?.claimed) {
+                    confirmRetry.checked = false;
                     current = state.current;
                     if (connected && current)
-                        status(current.claimed ? 'Already claimed. Check MetaMask.' : 'Review this transaction.');
+                        status(
+                            current.claimed
+                                ? 'Already claimed. Check MetaMask.'
+                                : current.notice || 'Review this transaction.',
+                            !!current.notice
+                        );
                 }
                 render();
             }
@@ -102,13 +103,12 @@ action.onclick = async () => {
     action.disabled = true;
     const step = current;
     let claimed = false;
-    let hash;
     try {
         if (!connected) {
             if (!wallet && window.ethereum?.isMetaMask) wallet = window.ethereum;
             if (!wallet) throw new Error('Open the terminal link in a browser with the MetaMask extension.');
             await wallet.request({ method: 'eth_requestAccounts' });
-            await checkWallet();
+            await checkWallet(wallet, session);
             if (session.connectOnly) {
                 stopped = true;
                 action.hidden = true;
@@ -116,31 +116,36 @@ action.onclick = async () => {
                 return;
             }
             connected = true;
-            status(step ? 'Review this transaction.' : 'Waiting for Hardhat…');
+            status(step?.notice || (step ? 'Review this transaction.' : 'Waiting for Hardhat…'), !!step?.notice);
             return;
         }
-        await checkWallet();
-        await api('claim', { id: step.id });
+        await checkWallet(wallet, session);
+        status('Checking the network and deployer nonce…');
+        const checkpoint = await api('claim', { id: step.id, confirmRetry: confirmRetry.checked });
         claimed = true;
         lastId = step.id;
-        await checkWallet();
         status('Confirm in MetaMask and on the device.');
-        hash = await wallet.request({ method: 'eth_sendTransaction', params: [step.tx] });
-        const item = document.createElement('li');
-        item.textContent = step.title + ' · ' + hash;
-        $('receipts').append(item);
-        await api('result', { id: step.id, hash });
+        const { hash, error, message } = await requestTransaction(
+            wallet,
+            session,
+            step.tx,
+            checkpoint,
+            step.confirmRetry
+        );
+        if (hash) {
+            const item = document.createElement('li');
+            item.textContent = step.title + ' · ' + hash;
+            $('receipts').append(item);
+        }
+        await api('result', { id: step.id, hash, error });
+        if (error) {
+            status(message, true);
+            return;
+        }
         $('progress').value = step.index;
         status('Submitted. Waiting for Hardhat to verify the transaction.');
     } catch (error) {
-        if (claimed) {
-            stopped = true;
-            if (!hash) {
-                await api('result', { id: step.id, error: error.code === 4001 ? 'rejected' : 'failed' }).catch(
-                    () => {}
-                );
-            }
-        }
+        if (claimed) stopped = true;
         status(
             (error.message || 'Wallet error') +
                 (claimed ? ' Check wallet activity and the terminal. Do not retry.' : ''),

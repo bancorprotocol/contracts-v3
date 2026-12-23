@@ -37,7 +37,8 @@ export async function prepareUpgrade(hre: HardhatRuntimeEnvironment, account: st
 
     const read = async (name: string) => {
         const { address, abi } = await deployments.get(name);
-        return new Contract(address, abi, provider);
+        // ethers preserves the input casing, but the wallet and ABI-decoded addresses use checksums.
+        return new Contract(utils.getAddress(address), abi, provider);
     };
     const legacy = await read('LegacyLiquidityProtection6');
     const registry = await read('ContractRegistry');
