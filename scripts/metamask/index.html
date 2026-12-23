@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Bancor · Liquidity protection upgrade</title>
+        <link rel="stylesheet" href="/style.css" />
+        <script type="module" src="/app.js"></script>
+    </head>
+    <body>
+        <main>
+            <header><strong>Bancor</strong><span>Deployment 000067</span></header>
+            <h1>Liquidity protection</h1>
+            <section>
+                <div class="row"><strong id="network">Checking network…</strong><span id="counter"></span></div>
+                <progress id="progress" max="15" value="0"></progress>
+                <p class="label">Required account · deployerV2</p>
+                <code id="address"></code>
+                <div id="review" hidden>
+                    <h2 id="title"></h2>
+                    <dl>
+                        <dt>Destination</dt>
+                        <dd id="destination"></dd>
+                        <dt>Value</dt>
+                        <dd>0 ETH</dd>
+                        <dt>Nonce</dt>
+                        <dd id="nonce"></dd>
+                        <dt>Gas limit</dt>
+                        <dd id="gas"></dd>
+                    </dl>
+                    <pre id="details"></pre>
+                    <details>
+                        <summary>Transaction data</summary>
+                        <pre id="data"></pre>
+                    </details>
+                </div>
+                <p id="status" role="status">Waiting for Hardhat…</p>
+                <div id="retry" hidden>
+                    <p class="error">
+                        Retry only if you cancelled before signing or the device disconnected before signing. If unsure,
+                        keep this page open and check wallet activity and receipts.
+                    </p>
+                    <label>
+                        <input type="checkbox" id="confirmRetry" autocomplete="off" />
+                        I checked that I did not sign and there is no pending or mined transaction for this nonce.
+                    </label>
+                    <p>Verify the same nonce in MetaMask before approving.</p>
+                </div>
+                <button disabled id="action">Connect MetaMask</button>
+            </section>
+            <p id="help">
+                Check the destination and inputs against the terminal before approving on your device. MetaMask
+                broadcasts each transaction. If interrupted, check its activity before continuing.
+            </p>
+            <ol id="receipts"></ol>
+        </main>
+    </body>
+</html>
