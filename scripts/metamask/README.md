@@ -9,13 +9,13 @@ Use Node 18 or later and the repository's installed dependencies. These commands
 3. Select the [Trezor hardware account](https://trezor.io/guides/third-party-wallet-apps/ethereum-evm-apps/connect-meta-mask-to-your-trezor) for `deployerV2` in MetaMask. Never type recovery words into the browser. Turn off [Smart Transactions](https://support.metamask.com/manage-crypto/transactions/smart-transactions/) for this run so independent observers can follow pending transactions. Avoid using the same account elsewhere until verification finishes.
 4. Optionally run `yarn connect:metamask` on Ethereum mainnet. Open the private link and connect the account. This only checks the address and network. It cannot verify the device or request signatures. Press Ctrl+C to exit or wait five minutes.
 
-## Rehearse on chain 31337
+## Rehearse on chain 313370
 
 **Use only `yarn rehearse:metamask` for a fork.** MetaMask broadcasts through its own RPC. Pointing a mainnet command at a fork with chain ID 1 can result in real mainnet transactions.
 
 -   Install Foundry (`anvil` and `cast`), Bash, `tar` and `lsof`. Set `FORK_URL` in the shell to a trusted Ethereum mainnet RPC that can serve fork state. Prefer a dedicated endpoint. The launcher leaves the repository's `.env` out of the temporary workspace.
 -   Run `yarn rehearse:metamask --check` to test setup without a wallet. Each invocation starts a disposable Anvil fork, funds test accounts locally, simulates the two ownership transfers if needed and checks the upgrade using temporary deployment records. It discards the fork and workspace on exit.
--   Run `yarn rehearse:metamask` for a fresh rehearsal. While it runs, configure or select a MetaMask network with RPC `http://127.0.0.1:8557`, chain ID **31337**, and currency ETH. Use the private browser link printed by Hardhat. Confirm the page shows **Local rehearsal · 31337** and verify the network in MetaMask before each approval. Never switch to mainnet to get past a rehearsal error.
+-   Run `yarn rehearse:metamask` for a fresh rehearsal. While it runs, configure or select a MetaMask network with RPC `http://127.0.0.1:8557`, chain ID **313370**, and currency ETH. Use the private browser link printed by Hardhat. Confirm the page shows **Local rehearsal · 313370** and verify the network in MetaMask before each approval. Never switch to mainnet to get past a rehearsal error.
 -   Rehearse all 15 steps with the actual extension and device. Check the final verification in the terminal. Rehearsal does not grant any privileges on mainnet.
 
 ## Check and run on Ethereum mainnet
