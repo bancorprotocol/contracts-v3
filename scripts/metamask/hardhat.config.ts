@@ -24,6 +24,7 @@ task('metamask-connect', 'Check the extension account and network without sendin
 
 const rehearsal = process.env.METAMASK_REHEARSAL === '1';
 const forkUrl = 'http://127.0.0.1:8557';
+const forkChainId = 313370; // the same as in rehearse.sh
 const root = path.resolve(__dirname, '../..');
 
 async function runUpgrade(hre: HardhatRuntimeEnvironment, check: boolean, local: boolean) {
@@ -38,7 +39,7 @@ async function runUpgrade(hre: HardhatRuntimeEnvironment, check: boolean, local:
     } else if (new URL(url).protocol !== 'https:' || process.env.METAMASK_REHEARSAL_ROOT) {
         throw new Error('Use a dedicated mainnet HTTPS RPC. For local forks use yarn rehearse:metamask.');
     }
-    const chainId = local ? 31337 : 1;
+    const chainId = local ? forkChainId : 1;
     const original = hre.network.provider;
     const rpc = readProvider(original);
     hre.network.provider = rpc;
@@ -87,7 +88,7 @@ export default {
     paths: { ...config.paths, root },
     networks: {
         ...config.networks,
-        mainnet: { ...config.networks!.mainnet, chainId: rehearsal ? 31337 : 1, timeout: 120_000 }
+        mainnet: { ...config.networks!.mainnet, chainId: rehearsal ? forkChainId : 1, timeout: 120_000 }
     },
     namedAccounts: { ...config.namedAccounts, deployer: { mainnet: NamedAccounts.deployerV2.mainnet, hardhat: 0 } }
 };

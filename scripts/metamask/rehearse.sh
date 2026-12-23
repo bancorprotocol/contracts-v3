@@ -33,25 +33,28 @@ ln -s "$repo/node_modules" "$work/repo/node_modules"
 cd "$work/repo"
 root=$(pwd -P)
 url=http://127.0.0.1:8557
-printf '31337\n' > deployments/mainnet/.chainId
+# Trezor lists 31337 as a GoChain testnet, and firmware before 2.9.1 refuses to sign for it with an Ethereum
+# account ("Forbidden key path"). It allows Ethereum accounts on chain IDs it does not know, such as this one.
+chain_id=313370
+printf '%s\n' "$chain_id" > deployments/mainnet/.chainId
 
 # Resolve the upstream alias inside Anvil so an RPC key in the URL stays out of argv.
 printf '%s\n' '[rpc_endpoints]' 'forksrc = "${FORK_URL}"' > foundry.toml
 env -i PATH="$PATH" HOME="$HOME" FORK_URL="$FORK_URL" anvil --fork-url forksrc --host 127.0.0.1 \
-    --port 8557 --chain-id 31337 --accounts 0 --block-time 2 --silent --no-cors > "$work/anvil.log" 2>&1 &
+    --port 8557 --chain-id "$chain_id" --accounts 0 --block-time 2 --silent --no-cors > "$work/anvil.log" 2>&1 &
 anvil_pid=$!
 unset FORK_URL
 local_cast() {
     env -i PATH="$PATH" HOME="$HOME" ETH_RPC_URL="$url" cast "$@"
 }
-echo "Starting a disposable Anvil fork at $url (chain 31337)…"
+echo "Starting a disposable Anvil fork at $url (chain $chain_id)…"
 for _ in {1..90}; do
     kill -0 "$anvil_pid" 2>/dev/null || break
     if lsof -nP -a -p "$anvil_pid" -iTCP:8557 -sTCP:LISTEN >/dev/null; then break; fi
     sleep 1
 done
 if ! lsof -nP -a -p "$anvil_pid" -iTCP:8557 -sTCP:LISTEN >/dev/null ||
-   [[ $(local_cast chain-id) != 31337 ]]; then
+   [[ $(local_cast chain-id) != "$chain_id" ]]; then
     echo "Could not start the private fork. Check FORK_URL, Anvil and availability of port 8557." >&2
     exit 1
 fi
@@ -62,7 +65,7 @@ fork_call() {
     local sender=$1
     shift
     local_cast rpc anvil_impersonateAccount "$sender" >/dev/null
-    local_cast send --chain 31337 --unlocked --from "$sender" "$@" >/dev/null
+    local_cast send --chain "$chain_id" --unlocked --from "$sender" "$@" >/dev/null
     local_cast rpc anvil_stopImpersonatingAccount "$sender" >/dev/null
 }
 local_cast rpc anvil_setBalance "$deployer" 0x8AC7230489E80000 >/dev/null
@@ -70,14 +73,14 @@ for name in LegacyLiquidityProtection6 ContractRegistry; do
     target=$(node -p "require('./deployments/mainnet/v2/$name.json').address")
     owner=$(local_cast call "$target" 'owner()(address)')
     if [[ $owner != "$deployer" ]]; then
-        echo "Simulating $name ownership transfer on chain 31337"
+        echo "Simulating $name ownership transfer on chain $chain_id"
         local_cast rpc anvil_setBalance "$owner" 0x8AC7230489E80000 >/dev/null
         fork_call "$owner" "$target" 'transferOwnership(address)' "$deployer"
         fork_call "$deployer" "$target" 'acceptOwnership()'
     fi
 done
 local_cast rpc evm_mine >/dev/null
-echo "Use $url and chain ID 31337 in MetaMask for this rehearsal."
+echo "Use $url and chain ID $chain_id in MetaMask for this rehearsal."
 env -i PATH="$PATH" HOME="$HOME" ETHEREUM_PROVIDER_URL="$url" METAMASK_REHEARSAL=1 \
     METAMASK_REHEARSAL_ROOT="$root" node_modules/.bin/hardhat --config scripts/metamask/hardhat.config.ts \
     --network mainnet metamask-rehearse "$@"
